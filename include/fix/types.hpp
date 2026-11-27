@@ -7,15 +7,15 @@
 namespace fix {
 
 enum class ParseStatus {
-    Ok,
-    NeedMoreData,
-    BadBeginString,
-    BadBodyLength,
-    BadChecksum,
-    BadTag,
-    BadValue,
-    MissingField,
-    UnsupportedMsgType,
+    Ok,                  // Message is complete and valid
+    NeedMoreData,        // Buffer ends before the message does; read more bytes and retry
+    BadBeginString,      // Message does not start with "8=FIX.4.4\x01"
+    BadBodyLength,       // Tag 9 is missing, not a number, or does not match the actual body
+    BadChecksum,         // Tag 10 is malformed or differs from the computed byte sum mod 256
+    BadTag,              // Tag is empty, not numeric, or not followed by '='
+    BadValue,            // Value is empty or cannot be converted to the field's type
+    MissingField,        // A required field for this message type is absent
+    UnsupportedMsgType,  // MsgType (35) is not handled by this parser
 };
 
 struct ParseResult {
@@ -26,39 +26,39 @@ struct ParseResult {
 namespace tag {
 using std::uint32_t;
 
-inline constexpr uint32_t Account = 1;
-inline constexpr uint32_t AvgPx = 6;
-inline constexpr uint32_t BeginString = 8;
-inline constexpr uint32_t BodyLength = 9;
-inline constexpr uint32_t CheckSum = 10;
-inline constexpr uint32_t ClOrdID = 11;
-inline constexpr uint32_t CumQty = 14;
-inline constexpr uint32_t ExecID = 17;
-inline constexpr uint32_t LastPx = 31;
-inline constexpr uint32_t LastQty = 32;
-inline constexpr uint32_t MsgSeqNum = 34;
-inline constexpr uint32_t MsgType = 35;
-inline constexpr uint32_t OrderID = 37;
-inline constexpr uint32_t OrderQty = 38;
-inline constexpr uint32_t OrdStatus = 39;
-inline constexpr uint32_t OrdType = 40;
-inline constexpr uint32_t OrigClOrdID = 41;
-inline constexpr uint32_t Price = 44;
-inline constexpr uint32_t SenderCompID = 49;
-inline constexpr uint32_t SendingTime = 52;
-inline constexpr uint32_t Side = 54;
-inline constexpr uint32_t Symbol = 55;
-inline constexpr uint32_t TargetCompID = 56;
-inline constexpr uint32_t Text = 58;
-inline constexpr uint32_t TimeInForce = 59;
-inline constexpr uint32_t TransactTime = 60;
-inline constexpr uint32_t ExecType = 150;
-inline constexpr uint32_t LeavesQty = 151;
+inline constexpr uint32_t kAccount = 1;
+inline constexpr uint32_t kAvgPx = 6;
+inline constexpr uint32_t kBeginString = 8;
+inline constexpr uint32_t kBodyLength = 9;
+inline constexpr uint32_t kCheckSum = 10;
+inline constexpr uint32_t kClOrdID = 11;
+inline constexpr uint32_t kCumQty = 14;
+inline constexpr uint32_t kExecID = 17;
+inline constexpr uint32_t kLastPx = 31;
+inline constexpr uint32_t kLastQty = 32;
+inline constexpr uint32_t kMsgSeqNum = 34;
+inline constexpr uint32_t kMsgType = 35;
+inline constexpr uint32_t kOrderID = 37;
+inline constexpr uint32_t kOrderQty = 38;
+inline constexpr uint32_t kOrdStatus = 39;
+inline constexpr uint32_t kOrdType = 40;
+inline constexpr uint32_t kOrigClOrdID = 41;
+inline constexpr uint32_t kPrice = 44;
+inline constexpr uint32_t kSenderCompID = 49;
+inline constexpr uint32_t kSendingTime = 52;
+inline constexpr uint32_t kSide = 54;
+inline constexpr uint32_t kSymbol = 55;
+inline constexpr uint32_t kTargetCompID = 56;
+inline constexpr uint32_t kText = 58;
+inline constexpr uint32_t kTimeInForce = 59;
+inline constexpr uint32_t kTransactTime = 60;
+inline constexpr uint32_t kExecType = 150;
+inline constexpr uint32_t kLeavesQty = 151;
 }  // namespace tag
 
 using Price = std::int64_t;
 using Qty = std::int64_t;
-inline constexpr std::int64_t decimal_scale = 100'000'000;
+inline constexpr std::int64_t kDecimalScale = 100'000'000;
 
 struct Field {
     std::uint32_t tag = 0;
