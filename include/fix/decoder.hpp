@@ -1,10 +1,11 @@
 #pragma once
 
-#include "types.hpp"
-
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string_view>
+
+#include "types.hpp"
 
 namespace fix {
 
@@ -15,9 +16,94 @@ inline constexpr std::size_t kBeginStringSize = kBeginString.size();
 inline constexpr char kSoh = '\x01';
 inline constexpr std::size_t kMaxBodyLengthDigits = 7;
 inline constexpr std::size_t kTrailerSize = 7;
+inline constexpr std::size_t kMaxTagDigits = std::numeric_limits<std::uint32_t>::digits10;
+inline constexpr std::size_t kMaxUintDigits = std::numeric_limits<std::uint64_t>::digits10;
+inline constexpr std::size_t kMaxIntegerDigits =
+    std::numeric_limits<std::int64_t>::digits10 - kDecimalPlaces;
 
 inline bool is_digit(char c) noexcept {
     return c >= '0' && c <= '9';
+}
+
+inline bool parse_uint(std::string_view s, std::uint64_t& out) noexcept {
+    if (s.empty() || s.size() > kMaxUintDigits) {
+        return false;
+    }
+    std::uint64_t value = 0;
+    for (char c : s) {
+        if (!is_digit(c)) {
+            return false;
+        }
+        value = value * 10 + static_cast<std::uint64_t>(c - '0');
+    }
+    out = value;
+    return true;
+}
+
+inline bool parse_decimal(std::string_view s, std::int64_t& out) noexcept {
+    const std::size_t size = s.size();
+    std::size_t i = 0;
+
+    bool negative = false;
+    if (i < size && s[i] == '-') {
+        negative = true;
+        ++i;
+    }
+
+    std::int64_t integer_part = 0;
+    std::size_t integer_digits = 0;
+    while (i < size && is_digit(s[i])) {
+        if (++integer_digits > kMaxIntegerDigits) {
+            return false;
+        }
+        integer_part = integer_part * 10 + static_cast<std::int64_t>(s[i] - '0');
+        ++i;
+    }
+
+    std::int64_t fraction = 0;
+    std::size_t fraction_digits = 0;
+    if (i < size && s[i] == '.') {
+        ++i;
+        while (i < size && is_digit(s[i])) {
+            if (++fraction_digits > kDecimalPlaces) {
+                return false;
+            }
+            fraction = fraction * 10 + static_cast<std::int64_t>(s[i] - '0');
+            ++i;
+        }
+    }
+
+    if (i != size || integer_digits + fraction_digits == 0) {
+        return false;
+    }
+
+    // TODO: precompute powers of 10
+    for (std::size_t k = fraction_digits; k < kDecimalPlaces; ++k) {
+        fraction *= 10;
+    }
+
+    const std::int64_t value = integer_part * kDecimalScale + fraction;
+    out = negative ? -value : value;
+    return true;
+}
+
+inline bool parse_char(std::string_view s, char& out) noexcept {
+    if (s.size() != 1) {
+        return false;
+    }
+    out = s[0];
+    return true;
+}
+
+inline std::size_t next_message_start(std::string_view stream) noexcept {
+    // The 'find' method is pretty fast, but it's worth a try to implement other 'find pattern in text'
+    // algorithms
+    const std::size_t found = stream.find(kBeginString, 1);
+    if (found != std::string_view::npos) {
+        return found;
+    }
+    const std::size_t partial_prefix = kBeginStringSize - 1;
+    return stream.size() > partial_prefix + 1 ? stream.size() - partial_prefix : 1;
 }
 
 inline ParseResult frame(std::string_view stream) noexcept {
@@ -25,7 +111,7 @@ inline ParseResult frame(std::string_view stream) noexcept {
 
     const std::size_t prefix_size = size < kBeginStringSize ? size : kBeginStringSize;
     if (stream.substr(0, prefix_size) != kBeginString.substr(0, prefix_size)) {
-        return {1, ParseStatus::BadBeginString};
+        return {next_message_start(stream), ParseStatus::BadBeginString};
     }
     if (size < kBeginStringSize + 2) {
         return {0, ParseStatus::NeedMoreData};
@@ -33,7 +119,7 @@ inline ParseResult frame(std::string_view stream) noexcept {
 
     std::size_t pos = kBeginStringSize;
     if (stream.substr(pos, 2) != "9=") {
-        return {1, ParseStatus::BadBodyLength};
+        return {next_message_start(stream), ParseStatus::BadBodyLength};
     }
     pos += 2;
 
@@ -41,7 +127,7 @@ inline ParseResult frame(std::string_view stream) noexcept {
     std::size_t digits = 0;
     while (pos < size && is_digit(stream[pos])) {
         if (++digits > kMaxBodyLengthDigits) {
-            return {1, ParseStatus::BadBodyLength};
+            return {next_message_start(stream), ParseStatus::BadBodyLength};
         }
         body_length = body_length * 10 + static_cast<std::size_t>(stream[pos] - '0');
         ++pos;
@@ -50,7 +136,7 @@ inline ParseResult frame(std::string_view stream) noexcept {
         return {0, ParseStatus::NeedMoreData};
     }
     if (digits == 0 || stream[pos] != kSoh) {
-        return {1, ParseStatus::BadBodyLength};
+        return {next_message_start(stream), ParseStatus::BadBodyLength};
     }
     ++pos;
 
@@ -62,7 +148,7 @@ inline ParseResult frame(std::string_view stream) noexcept {
 
     if (stream[body_end - 1] != kSoh || stream.substr(body_end, 3) != "10=" ||
         stream[total - 1] != kSoh) {
-        return {1, ParseStatus::BadBodyLength};
+        return {next_message_start(stream), ParseStatus::BadBodyLength};
     }
 
     std::uint32_t expected = 0;
@@ -88,20 +174,219 @@ class MessageReader {
 public:
     explicit MessageReader(std::string_view message) noexcept : m_message(message) {}
 
-    bool next(std::uint32_t& tag, std::string_view& value) noexcept;
+    bool next(std::uint32_t& tag, std::string_view& value) noexcept {
+        const std::size_t size = m_message.size();
+        std::size_t pos = m_pos;
+
+        std::uint32_t parsed_tag = 0;
+        std::size_t digits = 0;
+        while (pos < size && is_digit(m_message[pos])) {
+            if (++digits > kMaxTagDigits) {
+                return false;
+            }
+            parsed_tag = parsed_tag * 10 + static_cast<std::uint32_t>(m_message[pos] - '0');
+            ++pos;
+        }
+        if (digits == 0 || pos == size || m_message[pos] != '=') {
+            return false;
+        }
+        ++pos;
+
+        const std::size_t soh = m_message.find(kSoh, pos);
+        if (soh == std::string_view::npos) {
+            return false;
+        }
+
+        tag = parsed_tag;
+        value = m_message.substr(pos, soh - pos);
+        m_pos = soh + 1;
+        return true;
+    }
+
+    bool at_end() const noexcept { return m_pos == m_message.size(); }
 
 private:
     std::string_view m_message;
     std::size_t m_pos = 0;
 };
 
-ParseStatus parse(std::string_view message, ExecutionReport& out) noexcept;
+inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcept {
+    constexpr std::uint32_t kSeenMsgType = 1u << 0;
+    constexpr std::uint32_t kSeenOrderID = 1u << 1;
+    constexpr std::uint32_t kSeenExecID = 1u << 2;
+    constexpr std::uint32_t kSeenExecType = 1u << 3;
+    constexpr std::uint32_t kSeenOrdStatus = 1u << 4;
+    constexpr std::uint32_t kSeenSide = 1u << 5;
+    constexpr std::uint32_t kSeenSymbol = 1u << 6;
+    constexpr std::uint32_t kSeenLeavesQty = 1u << 7;
+    constexpr std::uint32_t kSeenCumQty = 1u << 8;
+    constexpr std::uint32_t kSeenAvgPx = 1u << 9;
+    constexpr std::uint32_t kRequired = kSeenMsgType | kSeenOrderID | kSeenExecID | kSeenExecType |
+                                        kSeenOrdStatus | kSeenSide | kSeenSymbol | kSeenLeavesQty |
+                                        kSeenCumQty | kSeenAvgPx;
+
+    out = {};
+    MessageReader reader(message);
+    std::uint32_t field_tag = 0;
+    std::string_view value;
+    std::uint32_t seen = 0;
+
+    while (reader.next(field_tag, value)) {
+        switch (field_tag) {
+            case tag::kBeginString:
+            case tag::kBodyLength:
+            case tag::kCheckSum:
+                break;
+
+            case tag::kMsgType:
+                if (value != "8") {
+                    return ParseStatus::UnsupportedMsgType;
+                }
+                out.header.msg_type = value;
+                seen |= kSeenMsgType;
+                break;
+            case tag::kSenderCompID:
+                out.header.sender_comp_id = value;
+                break;
+            case tag::kTargetCompID:
+                out.header.target_comp_id = value;
+                break;
+            case tag::kMsgSeqNum:
+                if (!parse_uint(value, out.header.msg_seq_num)) {
+                    return ParseStatus::BadValue;
+                }
+                break;
+            case tag::kSendingTime:
+                out.header.sending_time = value;
+                break;
+
+            case tag::kOrderID:
+                out.order_id = value;
+                seen |= kSeenOrderID;
+                break;
+            case tag::kClOrdID:
+                out.cl_ord_id = value;
+                break;
+            case tag::kOrigClOrdID:
+                out.orig_cl_ord_id = value;
+                break;
+            case tag::kExecID:
+                out.exec_id = value;
+                seen |= kSeenExecID;
+                break;
+            case tag::kAccount:
+                out.account = value;
+                break;
+            case tag::kSymbol:
+                out.symbol = value;
+                seen |= kSeenSymbol;
+                break;
+            case tag::kText:
+                out.text = value;
+                break;
+            case tag::kTransactTime:
+                out.transact_time = value;
+                break;
+
+            case tag::kExecType:
+                if (!parse_char(value, out.exec_type)) {
+                    return ParseStatus::BadValue;
+                }
+                seen |= kSeenExecType;
+                break;
+            case tag::kOrdStatus:
+                if (!parse_char(value, out.ord_status)) {
+                    return ParseStatus::BadValue;
+                }
+                seen |= kSeenOrdStatus;
+                break;
+            case tag::kSide:
+                if (!parse_char(value, out.side)) {
+                    return ParseStatus::BadValue;
+                }
+                seen |= kSeenSide;
+                break;
+            case tag::kOrdType:
+                if (!parse_char(value, out.ord_type)) {
+                    return ParseStatus::BadValue;
+                }
+                break;
+            case tag::kTimeInForce:
+                if (!parse_char(value, out.time_in_force)) {
+                    return ParseStatus::BadValue;
+                }
+                break;
+
+            case tag::kPrice:
+                if (!parse_decimal(value, out.price)) {
+                    return ParseStatus::BadValue;
+                }
+                break;
+            case tag::kLastPx:
+                if (!parse_decimal(value, out.last_px)) {
+                    return ParseStatus::BadValue;
+                }
+                break;
+            case tag::kAvgPx:
+                if (!parse_decimal(value, out.avg_px)) {
+                    return ParseStatus::BadValue;
+                }
+                seen |= kSeenAvgPx;
+                break;
+            case tag::kOrderQty:
+                if (!parse_decimal(value, out.order_qty)) {
+                    return ParseStatus::BadValue;
+                }
+                break;
+            case tag::kLastQty:
+                if (!parse_decimal(value, out.last_qty)) {
+                    return ParseStatus::BadValue;
+                }
+                break;
+            case tag::kLeavesQty:
+                if (!parse_decimal(value, out.leaves_qty)) {
+                    return ParseStatus::BadValue;
+                }
+                seen |= kSeenLeavesQty;
+                break;
+            case tag::kCumQty:
+                if (!parse_decimal(value, out.cum_qty)) {
+                    return ParseStatus::BadValue;
+                }
+                seen |= kSeenCumQty;
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    if (!reader.at_end()) {
+        return ParseStatus::BadTag;
+    }
+    if ((seen & kRequired) != kRequired) {
+        return ParseStatus::MissingField;
+    }
+    return ParseStatus::Ok;
+}
 
 }  // namespace detail
 
-class Decoder {
-public:
-    ParseResult decode(std::string_view stream, ExecutionReport& out) noexcept;
-};
+// Decodes the first FIX 4.4 ExecutionReport at the start of `stream`.
+//
+// Pass all bytes you currently have. After the call advance by `bytes_consumed`:
+//   Ok -> `out` holds the message; bytes_consumed is its length.
+//   NeedMoreData -> bytes_consumed is 0; read more data, append it and call again.
+//   any error -> skip bytes_consumed bytes (always >= 1) and call again.
+// Read `out` only when status is Ok. String fields point into `stream`, so keep
+// the buffer unchanged while you use them.
+inline ParseResult decode(std::string_view stream, ExecutionReport& out) noexcept {
+    const ParseResult framed = detail::frame(stream);
+    if (framed.status != ParseStatus::Ok) {
+        return framed;
+    }
+    const ParseStatus status = detail::parse(stream.substr(0, framed.bytes_consumed), out);
+    return {framed.bytes_consumed, status};
+}
 
 }  // namespace fix
