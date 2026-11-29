@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -12,6 +13,27 @@ namespace {
 std::string read_file(const std::string& name) {
     std::ifstream file(std::string(FIX_TEST_DATA_DIR) + "/" + name, std::ios::binary);
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+struct Decoded {
+    std::string data;
+    fix::ExecutionReport report;
+    fix::ParseResult result{};
+};
+
+Decoded decode_file(const std::string& name) {
+    Decoded d{read_file(name), {}, {}};
+    EXPECT_FALSE(d.data.empty()) << name;
+    d.result = fix::decode(d.data, d.report);
+    return d;
+}
+
+constexpr fix::Price kGazpPrice = 163 * fix::kDecimalScale + 25'000'000;
+
+void expect_single(const std::string& name, fix::ParseStatus status) {
+    const Decoded d = decode_file(name);
+    EXPECT_EQ(d.result.status, status) << name;
+    EXPECT_EQ(d.result.bytes_consumed, d.data.size()) << name;
 }
 
 }  // namespace
@@ -34,4 +56,131 @@ TEST(Decoder, ParsesExecutionReport) {
     EXPECT_EQ(report.symbol, "SBER");
     EXPECT_EQ(report.price, 245 * fix::kDecimalScale + 50'000'000);
     EXPECT_EQ(report.cum_qty, 40 * fix::kDecimalScale);
+}
+
+TEST(Decoder, ParsesNewOrderReport) {
+    const Decoded d = decode_file("er_new.fix");
+    ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
+    EXPECT_EQ(d.result.bytes_consumed, d.data.size());
+    EXPECT_EQ(d.report.header.msg_seq_num, 7u);
+    EXPECT_EQ(d.report.order_id, "ORD-2001");
+    EXPECT_EQ(d.report.exec_type, '0');
+    EXPECT_EQ(d.report.side, '2');
+    EXPECT_EQ(d.report.symbol, "GAZP");
+    EXPECT_EQ(d.report.price, kGazpPrice);
+    EXPECT_EQ(d.report.order_qty, 500 * fix::kDecimalScale);
+    EXPECT_EQ(d.report.leaves_qty, 500 * fix::kDecimalScale);
+    EXPECT_EQ(d.report.cum_qty, 0);
+}
+
+TEST(Decoder, SkipsUnknownTags) {
+    const Decoded d = decode_file("er_unknown_tags.fix");
+    ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
+    EXPECT_EQ(d.report.symbol, "GAZP");
+}
+
+TEST(Decoder, ParsesNegativePrice) {
+    const Decoded d = decode_file("er_negative_price.fix");
+    ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
+    EXPECT_EQ(d.report.price, -(12 * fix::kDecimalScale + 50'000'000));
+    EXPECT_EQ(d.report.last_px, -(12 * fix::kDecimalScale + 50'000'000));
+    EXPECT_EQ(d.report.last_qty, 500 * fix::kDecimalScale);
+}
+
+TEST(Decoder, RejectsBadChecksum) {
+    expect_single("er_bad_checksum.fix", fix::ParseStatus::BadChecksum);
+}
+
+TEST(Decoder, RejectsBadTag) {
+    expect_single("er_bad_tag.fix", fix::ParseStatus::BadTag);
+}
+
+TEST(Decoder, RejectsMissingRequiredField) {
+    expect_single("er_missing_exec_id.fix", fix::ParseStatus::MissingField);
+}
+
+TEST(Decoder, RejectsUnsupportedMsgType) {
+    expect_single("er_unsupported_type.fix", fix::ParseStatus::UnsupportedMsgType);
+}
+
+TEST(Decoder, RejectsEmptyMsgType) {
+    expect_single("er_empty_msgtype.fix", fix::ParseStatus::UnsupportedMsgType);
+}
+
+TEST(Decoder, BadBodyLengthKeepsPossibleMessageStart) {
+    const Decoded d = decode_file("er_bad_body_length.fix");
+    EXPECT_EQ(d.result.status, fix::ParseStatus::BadBodyLength);
+    EXPECT_GE(d.result.bytes_consumed, d.data.size() - (fix::detail::kBeginStringSize - 1));
+    EXPECT_LE(d.result.bytes_consumed, d.data.size());
+}
+
+TEST(Decoder, ResynchronizesOnStream) {
+    const std::string data = read_file("er_stream.fix");
+    ASSERT_FALSE(data.empty());
+    const std::string_view stream = data;
+
+    struct Step {
+        fix::ParseStatus status;
+        std::string order_id;
+    };
+    std::vector<Step> steps;
+    std::size_t off = 0;
+    while (off < stream.size()) {
+        fix::ExecutionReport report;
+        const fix::ParseResult result = fix::decode(stream.substr(off), report);
+        steps.push_back({result.status, result.status == fix::ParseStatus::Ok
+                                            ? std::string(report.order_id)
+                                            : std::string()});
+        if (result.status == fix::ParseStatus::NeedMoreData) {
+            break;
+        }
+        ASSERT_GE(result.bytes_consumed, 1u);
+        off += result.bytes_consumed;
+    }
+
+    using S = fix::ParseStatus;
+    ASSERT_EQ(steps.size(), 6u);
+    EXPECT_EQ(steps[0].status, S::Ok);
+    EXPECT_EQ(steps[0].order_id, "ORD-2001");
+    EXPECT_EQ(steps[1].status, S::BadBeginString);
+    EXPECT_EQ(steps[2].status, S::Ok);
+    EXPECT_EQ(steps[2].order_id, "ORD-2002");
+    EXPECT_EQ(steps[3].status, S::UnsupportedMsgType);
+    EXPECT_EQ(steps[4].status, S::Ok);
+    EXPECT_EQ(steps[4].order_id, "ORD-2003");
+    EXPECT_EQ(steps[5].status, S::NeedMoreData);
+}
+
+// Known bugs (AGENTS.md, 1.4 "Известные баги"). Enable after the fix.
+
+TEST(Decoder, DISABLED_AcceptsPriceTrailingZeros) {
+    const Decoded d = decode_file("er_price_trailing_zeros.fix");
+    ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
+    EXPECT_EQ(d.report.price, kGazpPrice);
+}
+
+TEST(Decoder, DISABLED_AcceptsPriceLeadingZeros) {
+    const Decoded d = decode_file("er_price_leading_zeros.fix");
+    ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
+    EXPECT_EQ(d.report.price, kGazpPrice);
+}
+
+TEST(Decoder, DISABLED_RejectsEmptyRequiredValue) {
+    expect_single("er_empty_order_id.fix", fix::ParseStatus::BadValue);
+}
+
+TEST(Decoder, DISABLED_RejectsEmptyOptionalValue) {
+    expect_single("er_empty_text.fix", fix::ParseStatus::BadValue);
+}
+
+TEST(Decoder, DISABLED_RejectsDuplicateTag) {
+    const Decoded d = decode_file("er_duplicate_tag.fix");
+    EXPECT_NE(d.result.status, fix::ParseStatus::Ok);
+    EXPECT_EQ(d.result.bytes_consumed, d.data.size());
+}
+
+TEST(Decoder, DISABLED_RejectsMsgTypeNotThird) {
+    const Decoded d = decode_file("er_msgtype_not_third.fix");
+    EXPECT_NE(d.result.status, fix::ParseStatus::Ok);
+    EXPECT_EQ(d.result.bytes_consumed, d.data.size());
 }
