@@ -50,6 +50,8 @@ inline bool parse_decimal(std::string_view s, std::int64_t& out) noexcept {
         ++i;
     }
 
+    while (i + 1 < size && s[i] == '0' && is_digit(s[i + 1])) i++;
+
     std::int64_t integer_part = 0;
     std::size_t integer_digits = 0;
     while (i < size && is_digit(s[i])) {
@@ -65,9 +67,11 @@ inline bool parse_decimal(std::string_view s, std::int64_t& out) noexcept {
     if (i < size && s[i] == '.') {
         ++i;
         while (i < size && is_digit(s[i])) {
-            if (++fraction_digits > kDecimalPlaces) {
-                return false;
+            if ((fraction_digits + 1) > kDecimalPlaces) {
+                while (i < size && s[i] == '0') i++;
+                break;
             }
+            ++fraction_digits;
             fraction = fraction * 10 + static_cast<std::int64_t>(s[i] - '0');
             ++i;
         }
@@ -96,8 +100,8 @@ inline bool parse_char(std::string_view s, char& out) noexcept {
 }
 
 inline std::size_t next_message_start(std::string_view stream) noexcept {
-    // The 'find' method is pretty fast, but it's worth a try to implement other 'find pattern in text'
-    // algorithms
+    // The 'find' method is pretty fast, but it's worth a try to implement other 'find pattern in
+    // text' algorithms
     const std::size_t found = stream.find(kBeginString, 1);
     if (found != std::string_view::npos) {
         return found;

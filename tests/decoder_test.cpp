@@ -153,13 +153,13 @@ TEST(Decoder, ResynchronizesOnStream) {
 
 // Known bugs (AGENTS.md, 1.4 "Известные баги"). Enable after the fix.
 
-TEST(Decoder, DISABLED_AcceptsPriceTrailingZeros) {
+TEST(Decoder, AcceptsPriceTrailingZeros) {
     const Decoded d = decode_file("er_price_trailing_zeros.fix");
     ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
     EXPECT_EQ(d.report.price, kGazpPrice);
 }
 
-TEST(Decoder, DISABLED_AcceptsPriceLeadingZeros) {
+TEST(Decoder, AcceptsPriceLeadingZeros) {
     const Decoded d = decode_file("er_price_leading_zeros.fix");
     ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
     EXPECT_EQ(d.report.price, kGazpPrice);
