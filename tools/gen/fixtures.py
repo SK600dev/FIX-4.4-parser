@@ -49,6 +49,7 @@ def fixtures():
         "er_price_leading_zeros.fix": er(replace={"44": "00000000163.25"}),
         "er_empty_text.fix": er(extra=[("58", "")]),
         "er_empty_order_id.fix": er(replace={"37": ""}),
+        "er_empty_price.fix": er(replace={"44": ""}),
         "er_msgtype_not_third.fix": er(reorder=lambda f: f[1:3] + f[:1] + f[3:]),
         "er_duplicate_tag.fix": er(extra=[("55", "SBER")]),
         "er_stream.fix": (er() + "garbage!!" + er(replace={"37": "ORD-2002"})

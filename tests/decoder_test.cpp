@@ -2,8 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,15 @@ void expect_single(const std::string& name, fix::ParseStatus status) {
     EXPECT_EQ(d.result.status, status) << name;
     EXPECT_EQ(d.result.bytes_consumed, d.data.size()) << name;
 }
+
+struct Event {
+    fix::ParseStatus status;
+    std::string order_id;
+    bool operator==(const Event&) const = default;
+    friend std::ostream& operator<<(std::ostream& os, const Event& e) {
+        return os << static_cast<int>(e.status) << ":" << e.order_id;
+    }
+};
 
 }  // namespace
 
@@ -151,7 +162,50 @@ TEST(Decoder, ResynchronizesOnStream) {
     EXPECT_EQ(steps[5].status, S::NeedMoreData);
 }
 
-// Known bugs (AGENTS.md, 1.4 "Известные баги"). Enable after the fix.
+TEST(Decoder, SameResultForAnyChunking) {
+    const std::string whole = read_file("er_stream.fix");
+    ASSERT_FALSE(whole.empty());
+
+    auto run = [&](std::size_t chunk) {
+        std::vector<Event> events;
+        std::string buffer;
+        std::size_t fed = 0;
+        std::size_t off = 0;
+        while (true) {
+            fix::ExecutionReport report;
+            const fix::ParseResult r = fix::decode(std::string_view(buffer).substr(off), report);
+            if (r.status == fix::ParseStatus::NeedMoreData) {
+                EXPECT_EQ(r.bytes_consumed, 0u);
+                if (fed == whole.size()) {
+                    break;
+                }
+                const std::size_t n = std::min(chunk, whole.size() - fed);
+                buffer.append(whole, fed, n);
+                fed += n;
+                continue;
+            }
+            EXPECT_GE(r.bytes_consumed, 1u);
+            off += r.bytes_consumed;
+            // Garbage is skipped in steps bounded by the bytes received so far.
+            if (r.status == fix::ParseStatus::BadBeginString && !events.empty() &&
+                events.back().status == fix::ParseStatus::BadBeginString) {
+                continue;
+            }
+            events.push_back({r.status, r.status == fix::ParseStatus::Ok
+                                            ? std::string(report.order_id)
+                                            : std::string()});
+        }
+        return events;
+    };
+
+    const std::vector<Event> expected = run(whole.size());
+    ASSERT_EQ(expected.size(), 5u);
+    for (std::size_t chunk = 1; chunk < whole.size(); ++chunk) {
+        EXPECT_EQ(run(chunk), expected) << "chunk " << chunk;
+    }
+}
+
+// Known bugs (AGENTS.md, 1.4 "Известные баги").
 
 TEST(Decoder, AcceptsPriceTrailingZeros) {
     const Decoded d = decode_file("er_price_trailing_zeros.fix");
@@ -165,22 +219,32 @@ TEST(Decoder, AcceptsPriceLeadingZeros) {
     EXPECT_EQ(d.report.price, kGazpPrice);
 }
 
-TEST(Decoder, DISABLED_RejectsEmptyRequiredValue) {
+TEST(Decoder, RejectsEmptyRequiredValue) {
     expect_single("er_empty_order_id.fix", fix::ParseStatus::BadValue);
 }
 
-TEST(Decoder, DISABLED_RejectsEmptyOptionalValue) {
+TEST(Decoder, RejectsEmptyOptionalValue) {
     expect_single("er_empty_text.fix", fix::ParseStatus::BadValue);
 }
 
-TEST(Decoder, DISABLED_RejectsDuplicateTag) {
+TEST(Decoder, RejectsDuplicateTag) {
     const Decoded d = decode_file("er_duplicate_tag.fix");
     EXPECT_NE(d.result.status, fix::ParseStatus::Ok);
     EXPECT_EQ(d.result.bytes_consumed, d.data.size());
 }
 
-TEST(Decoder, DISABLED_RejectsMsgTypeNotThird) {
+TEST(Decoder, RejectsMsgTypeNotThird) {
     const Decoded d = decode_file("er_msgtype_not_third.fix");
     EXPECT_NE(d.result.status, fix::ParseStatus::Ok);
     EXPECT_EQ(d.result.bytes_consumed, d.data.size());
+}
+
+TEST(Decoder, RejectsEmptyPrice) {
+    expect_single("er_empty_price.fix", fix::ParseStatus::BadValue);
+}
+
+TEST(Decoder, ReportsMsgTypeWhenUnsupported) {
+    const Decoded d = decode_file("er_unsupported_type.fix");
+    EXPECT_EQ(d.result.status, fix::ParseStatus::UnsupportedMsgType);
+    EXPECT_EQ(d.report.header.msg_type, "D");
 }
