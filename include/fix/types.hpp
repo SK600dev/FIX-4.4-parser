@@ -12,7 +12,7 @@ enum class ParseStatus {
     BadBeginString,      // Message does not start with "8=FIX.4.4\x01"
     BadBodyLength,       // Tag 9 is missing, not a number, or does not match the actual body
     BadChecksum,         // Tag 10 is malformed or differs from the computed byte sum mod 256
-    BadTag,              // Tag is empty, not numeric, or not followed by '='
+    BadTag,              // Malformed tag, duplicate recognized tag, or invalid header order
     BadValue,            // Value is empty or cannot be converted to the field's type
     MissingField,        // A required field for this message type is absent
     UnsupportedMsgType,  // MsgType (35) is not handled by this parser

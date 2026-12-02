@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -100,14 +101,21 @@ inline bool parse_char(std::string_view s, char& out) noexcept {
 }
 
 inline std::size_t next_message_start(std::string_view stream) noexcept {
-    // The 'find' method is pretty fast, but it's worth a try to implement other 'find pattern in
-    // text' algorithms
     const std::size_t found = stream.find(kBeginString, 1);
     if (found != std::string_view::npos) {
         return found;
     }
-    const std::size_t partial_prefix = kBeginStringSize - 1;
-    return stream.size() > partial_prefix + 1 ? stream.size() - partial_prefix : 1;
+
+    // Only a proper prefix of BeginString can survive at the end of this buffer.
+    const std::size_t tail_start =
+        stream.size() > kBeginStringSize ? stream.size() - (kBeginStringSize - 1) : 1;
+    for (auto pos = stream.find('8', tail_start); pos != std::string_view::npos;
+         pos = stream.find('8', pos + 1)) {
+        if (kBeginString.starts_with(stream.substr(pos))) {
+            return pos;
+        }
+    }
+    return stream.empty() ? 1 : stream.size();
 }
 
 inline ParseResult frame(std::string_view stream) noexcept {
@@ -215,40 +223,62 @@ private:
 };
 
 inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcept {
-    constexpr std::uint32_t kSeenMsgType = 1u << 0;
-    constexpr std::uint32_t kSeenOrderID = 1u << 1;
-    constexpr std::uint32_t kSeenExecID = 1u << 2;
-    constexpr std::uint32_t kSeenExecType = 1u << 3;
-    constexpr std::uint32_t kSeenOrdStatus = 1u << 4;
-    constexpr std::uint32_t kSeenSide = 1u << 5;
-    constexpr std::uint32_t kSeenSymbol = 1u << 6;
-    constexpr std::uint32_t kSeenLeavesQty = 1u << 7;
-    constexpr std::uint32_t kSeenCumQty = 1u << 8;
-    constexpr std::uint32_t kSeenAvgPx = 1u << 9;
-    constexpr std::uint32_t kRequired = kSeenMsgType | kSeenOrderID | kSeenExecID | kSeenExecType |
-                                        kSeenOrdStatus | kSeenSide | kSeenSymbol | kSeenLeavesQty |
-                                        kSeenCumQty | kSeenAvgPx;
+    static constexpr auto kTagBits = [] {
+        constexpr std::array kTags{
+            tag::kBeginString, tag::kBodyLength, tag::kMsgType,     tag::kCheckSum,
+            tag::kSenderCompID, tag::kTargetCompID, tag::kMsgSeqNum, tag::kSendingTime,
+            tag::kOrderID, tag::kClOrdID, tag::kOrigClOrdID, tag::kExecID, tag::kAccount,
+            tag::kSymbol, tag::kText, tag::kTransactTime, tag::kExecType, tag::kOrdStatus,
+            tag::kSide, tag::kOrdType, tag::kTimeInForce, tag::kPrice, tag::kLastPx,
+            tag::kAvgPx, tag::kOrderQty, tag::kLastQty, tag::kLeavesQty, tag::kCumQty,
+        };
+        static_assert(kTags.size() <= std::numeric_limits<std::uint32_t>::digits);
+        std::array<std::uint32_t, tag::kLeavesQty + 1> bits{};
+        for (std::size_t i = 0; i < kTags.size(); ++i) {
+            bits[kTags[i]] = std::uint32_t{1} << i;
+        }
+        return bits;
+    }();
+    constexpr std::uint32_t kHeader =
+        kTagBits[tag::kBeginString] | kTagBits[tag::kBodyLength] | kTagBits[tag::kMsgType];
+    constexpr std::uint32_t kRequired =
+        kTagBits[tag::kOrderID] | kTagBits[tag::kExecID] | kTagBits[tag::kExecType] |
+        kTagBits[tag::kOrdStatus] | kTagBits[tag::kSide] | kTagBits[tag::kSymbol] |
+        kTagBits[tag::kLeavesQty] | kTagBits[tag::kCumQty] | kTagBits[tag::kAvgPx];
 
     out = {};
     MessageReader reader(message);
     std::uint32_t field_tag = 0;
     std::string_view value;
-    std::uint32_t seen = 0;
 
+    if (!reader.next(field_tag, value) || field_tag != tag::kBeginString ||
+        !reader.next(field_tag, value) || field_tag != tag::kBodyLength ||
+        !reader.next(field_tag, value) || field_tag != tag::kMsgType) {
+        return ParseStatus::BadTag;
+    }
+    out.header.msg_type = value;
+    if (value != "8") {
+        return ParseStatus::UnsupportedMsgType;
+    }
+
+    std::uint32_t seen = kHeader;
     while (reader.next(field_tag, value)) {
+        if (field_tag >= kTagBits.size() || kTagBits[field_tag] == 0) {
+            continue;
+        }
+        const std::uint32_t bit = kTagBits[field_tag];
+        if ((seen & bit) != 0) {
+            return ParseStatus::BadTag;
+        }
+        if (value.empty()) {
+            return ParseStatus::BadValue;
+        }
+        seen |= bit;
+
         switch (field_tag) {
-            case tag::kBeginString:
-            case tag::kBodyLength:
             case tag::kCheckSum:
                 break;
 
-            case tag::kMsgType:
-                if (value != "8") {
-                    return ParseStatus::UnsupportedMsgType;
-                }
-                out.header.msg_type = value;
-                seen |= kSeenMsgType;
-                break;
             case tag::kSenderCompID:
                 out.header.sender_comp_id = value;
                 break;
@@ -266,7 +296,6 @@ inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcep
 
             case tag::kOrderID:
                 out.order_id = value;
-                seen |= kSeenOrderID;
                 break;
             case tag::kClOrdID:
                 out.cl_ord_id = value;
@@ -276,14 +305,12 @@ inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcep
                 break;
             case tag::kExecID:
                 out.exec_id = value;
-                seen |= kSeenExecID;
                 break;
             case tag::kAccount:
                 out.account = value;
                 break;
             case tag::kSymbol:
                 out.symbol = value;
-                seen |= kSeenSymbol;
                 break;
             case tag::kText:
                 out.text = value;
@@ -296,19 +323,16 @@ inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcep
                 if (!parse_char(value, out.exec_type)) {
                     return ParseStatus::BadValue;
                 }
-                seen |= kSeenExecType;
                 break;
             case tag::kOrdStatus:
                 if (!parse_char(value, out.ord_status)) {
                     return ParseStatus::BadValue;
                 }
-                seen |= kSeenOrdStatus;
                 break;
             case tag::kSide:
                 if (!parse_char(value, out.side)) {
                     return ParseStatus::BadValue;
                 }
-                seen |= kSeenSide;
                 break;
             case tag::kOrdType:
                 if (!parse_char(value, out.ord_type)) {
@@ -335,7 +359,6 @@ inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcep
                 if (!parse_decimal(value, out.avg_px)) {
                     return ParseStatus::BadValue;
                 }
-                seen |= kSeenAvgPx;
                 break;
             case tag::kOrderQty:
                 if (!parse_decimal(value, out.order_qty)) {
@@ -351,13 +374,11 @@ inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcep
                 if (!parse_decimal(value, out.leaves_qty)) {
                     return ParseStatus::BadValue;
                 }
-                seen |= kSeenLeavesQty;
                 break;
             case tag::kCumQty:
                 if (!parse_decimal(value, out.cum_qty)) {
                     return ParseStatus::BadValue;
                 }
-                seen |= kSeenCumQty;
                 break;
 
             default:
@@ -382,8 +403,8 @@ inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcep
 //   Ok -> `out` holds the message; bytes_consumed is its length.
 //   NeedMoreData -> bytes_consumed is 0; read more data, append it and call again.
 //   any error -> skip bytes_consumed bytes (always >= 1) and call again.
-// Read `out` only when status is Ok. String fields point into `stream`, so keep
-// the buffer unchanged while you use them.
+// Read `out` on Ok. On UnsupportedMsgType, read `out.header.msg_type`.
+// String fields point into `stream`, so keep the buffer unchanged while you use them.
 inline ParseResult decode(std::string_view stream, ExecutionReport& out) noexcept {
     const ParseResult framed = detail::frame(stream);
     if (framed.status != ParseStatus::Ok) {
