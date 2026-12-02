@@ -52,6 +52,7 @@ install_manifest.txt
 compile_commands.json
 
 # Temporary files
+__pycache__/
 *.tmp
 *.log
 *.bak

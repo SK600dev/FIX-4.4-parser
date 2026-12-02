@@ -15,6 +15,25 @@ The decoding tests read small synthetic FIX messages from [data/](data/). Here a
 
 The files are already in the repository. To regenerate the `er_*.fix` files, run `python3 tools/gen/fixtures.py` from the repository root.
 
+## Benchmark datasets
+
+Each dataset is a repeatable stream of one million synthetic `ExecutionReport` messages (about 216 MiB), including new orders, partial fills, and full fills.
+
+- `execution_reports.fix` is the baseline for measuring normal decoding. Expect **1,000,000 `Ok`** results.
+- `execution_reports_mixed.fix` measures error handling and recovery. It uses the same reports and frame sizes, with a synthetic 1% error rate. Expect **990,000 `Ok`**, **5,000 `BadChecksum`**, and **5,000 `BadBodyLength`** results. Each damaged frame is followed by a valid report that the decoder should still read.
+
+Run these commands from the repository root to generate the files and check every frame's `BodyLength` and `CheckSum`.
+
+```sh
+python3 tools/gen/dataset.py build/data/execution_reports.fix
+python3 tests/dataset_test.py build/data/execution_reports.fix
+
+python3 tools/gen/dataset.py build/data/execution_reports_mixed.fix --mixed
+python3 tests/dataset_test.py build/data/execution_reports_mixed.fix --mixed
+```
+
+For a different dataset size, pass the same `--count` to the generator and checker. In mixed mode, the checker expects a bad checksum at frame 50 and a one-byte-short body length at frame 150 of each 200-frame block. Generated files under `build/` are ignored by Git.
+
 ## Run the tests
 
 From the repository root, run the debug preset.
