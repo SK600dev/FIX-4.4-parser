@@ -4,6 +4,8 @@
 
 The parser supports `ExecutionReport` (`35=8`). When `fix::decode` encounters another `MsgType`, it returns `UnsupportedMsgType` and reports the full message length in `bytes_consumed`.
 
+The decoder handles a limited subset of FIX tags for `ExecutionReport`. The supported tags are listed in the `fix::tag` namespace in [include/fix/types.hpp](include/fix/types.hpp). The decoder skips well-formed fields with unknown tags when populating the result. Their bytes still count toward `BodyLength` and `CheckSum`.
+
 ## About the FIX 4.4 Protocol
 
 **FIX (Financial Information eXchange)** is a text-based tag-value protocol widely used in electronic trading. Each message is a sequence of ASCII `tag=value` fields separated by the **SOH** byte (`0x01`, shown below as `|`). The message is divided into three mandatory parts:
