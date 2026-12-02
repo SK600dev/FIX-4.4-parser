@@ -1,6 +1,8 @@
 # FIX-4.4-parser
 
-**Header-only C++20 library** for streaming decoding of FIX 4.4 messages with zero heap allocations, `noexcept` API, and fixed-point `int64_t` representation for prices and quantities.
+**Header-only C++20 library** for streaming decoding of FIX 4.4 messages.
+
+The parser supports `ExecutionReport` (`35=8`). When `fix::decode` encounters another `MsgType`, it returns `UnsupportedMsgType` and reports the full message length in `bytes_consumed`.
 
 ## About the FIX 4.4 Protocol
 
@@ -83,19 +85,13 @@ int main() {
 }
 ```
 
-## Building & Testing
-
-Using CMake presets (`debug`, `release`, `asan`):
-
-```bash
-cmake --preset debug
-cmake --build --preset debug
-ctest --preset debug
-```
-
 To use the library in your own CMake project:
 
 ```cmake
 add_subdirectory(FIX-4.4-parser)
 target_link_libraries(your_target PRIVATE fix::fix)
 ```
+
+## Building & Testing
+
+[Test documentation](tests/README.md)
