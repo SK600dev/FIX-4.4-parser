@@ -205,8 +205,6 @@ TEST(Decoder, SameResultForAnyChunking) {
     }
 }
 
-// Known bugs (AGENTS.md, 1.4 "Известные баги").
-
 TEST(Decoder, AcceptsPriceTrailingZeros) {
     const Decoded d = decode_file("er_price_trailing_zeros.fix");
     ASSERT_EQ(d.result.status, fix::ParseStatus::Ok);
