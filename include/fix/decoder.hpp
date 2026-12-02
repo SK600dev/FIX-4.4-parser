@@ -225,12 +225,13 @@ private:
 inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcept {
     static constexpr auto kTagBits = [] {
         constexpr std::array kTags{
-            tag::kBeginString, tag::kBodyLength, tag::kMsgType,     tag::kCheckSum,
-            tag::kSenderCompID, tag::kTargetCompID, tag::kMsgSeqNum, tag::kSendingTime,
-            tag::kOrderID, tag::kClOrdID, tag::kOrigClOrdID, tag::kExecID, tag::kAccount,
-            tag::kSymbol, tag::kText, tag::kTransactTime, tag::kExecType, tag::kOrdStatus,
-            tag::kSide, tag::kOrdType, tag::kTimeInForce, tag::kPrice, tag::kLastPx,
-            tag::kAvgPx, tag::kOrderQty, tag::kLastQty, tag::kLeavesQty, tag::kCumQty,
+            tag::kBeginString,  tag::kBodyLength,   tag::kMsgType,     tag::kCheckSum,
+            tag::kSenderCompID, tag::kTargetCompID, tag::kMsgSeqNum,   tag::kSendingTime,
+            tag::kOrderID,      tag::kClOrdID,      tag::kOrigClOrdID, tag::kExecID,
+            tag::kAccount,      tag::kSymbol,       tag::kText,        tag::kTransactTime,
+            tag::kExecType,     tag::kOrdStatus,    tag::kSide,        tag::kOrdType,
+            tag::kTimeInForce,  tag::kPrice,        tag::kLastPx,      tag::kAvgPx,
+            tag::kOrderQty,     tag::kLastQty,      tag::kLeavesQty,   tag::kCumQty,
         };
         static_assert(kTags.size() <= std::numeric_limits<std::uint32_t>::digits);
         std::array<std::uint32_t, tag::kLeavesQty + 1> bits{};
