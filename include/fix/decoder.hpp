@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -107,6 +108,7 @@ inline std::size_t next_message_start(std::string_view stream) noexcept {
     }
 
     // Only a proper prefix of BeginString can survive at the end of this buffer.
+    // e.g. some_msg...8=FI -> 8=FI
     const std::size_t tail_start =
         stream.size() > kBeginStringSize ? stream.size() - (kBeginStringSize - 1) : 1;
     for (auto pos = stream.find('8', tail_start); pos != std::string_view::npos;
@@ -223,6 +225,7 @@ private:
 };
 
 inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcept {
+    // Map each supported FIX tag to a distinct bit in the per-message mask.
     static constexpr auto kTagBits = [] {
         constexpr std::array kTags{
             tag::kBeginString,  tag::kBodyLength,   tag::kMsgType,     tag::kCheckSum,
@@ -234,7 +237,8 @@ inline ParseStatus parse(std::string_view message, ExecutionReport& out) noexcep
             tag::kOrderQty,     tag::kLastQty,      tag::kLeavesQty,   tag::kCumQty,
         };
         static_assert(kTags.size() <= std::numeric_limits<std::uint32_t>::digits);
-        std::array<std::uint32_t, tag::kLeavesQty + 1> bits{};
+        constexpr auto kMaxTag = std::ranges::max(kTags);
+        std::array<std::uint32_t, kMaxTag + 1> bits{};
         for (std::size_t i = 0; i < kTags.size(); ++i) {
             bits[kTags[i]] = std::uint32_t{1} << i;
         }
