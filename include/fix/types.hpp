@@ -60,24 +60,17 @@ inline constexpr uint32_t kLeavesQty = 151;
 
 using Price = std::int64_t;
 using Qty = std::int64_t;
-namespace detail {
-consteval std::int64_t pow10(std::size_t exponent) noexcept {
-    std::int64_t result = 1;
-    for (std::size_t i = 0; i < exponent; ++i) {
-        result *= 10;
-    }
-    return result;
-}
-}  // namespace detail
 
 inline constexpr std::size_t kDecimalPlaces = 8;
 static_assert(kDecimalPlaces <= 18, "kDecimalPlaces must not exceed 18 for int64_t");
-inline constexpr std::int64_t kDecimalScale = detail::pow10(kDecimalPlaces);
 
-struct Field {
-    std::uint32_t tag = 0;
-    std::string_view value;
-};
+inline constexpr std::int64_t kDecimalScale = []() {
+    std::int64_t result = 1;
+    for (std::size_t i = 0; i < kDecimalPlaces; ++i) {
+        result *= 10;
+    }
+    return result;
+}();
 
 struct Header {
     std::string_view msg_type;
