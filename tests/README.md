@@ -34,6 +34,37 @@ python3 tests/dataset_test.py build/data/execution_reports_mixed.fix --mixed
 
 For a different dataset size, pass the same `--count` to the generator and checker. In mixed mode, the checker expects a bad checksum at frame 50 and a one-byte-short body length at frame 150 of each 200-frame block. Generated files under `build/` are ignored by Git.
 
+### Scalar decode benchmarks
+
+After generating the two F3 files above, derive the five additional streams, then build and run the suite from the repository root.
+
+```sh
+python3 tools/gen/bench_streams.py build/data/execution_reports.fix --seed 44
+cmake --preset release -DFIX_BUILD_BENCHMARKS=ON
+cmake --build --preset release --target fix_bench
+./build/release/bench/fix_bench --benchmark_repetitions=5
+```
+
+| Corpus | Original order | Shuffled order | Frames per pass at the default size |
+|---|---|---|---:|
+| New orders, 22 fields | `BM_Scalar/Short` | `BM_Scalar/ShortShuffled` | 333,334 |
+| Partial and full fills, 24 fields including LastPx and LastQty | `BM_Scalar/Long` | `BM_Scalar/LongShuffled` | 666,666 |
+| All clean reports | `BM_ScalarCleanStream` | `BM_Scalar/Shuffled` | 1,000,000 |
+| Original stream with 1% framing errors | `BM_Scalar/MixedErrors` | — | 1,000,000 |
+
+Each pair contains exactly the same frames, with their original bytes and field order. The shuffle is reproducible with the same seed. All cases read a contiguous buffer sequentially. Each batch decodes the entire buffer with checksum validation. Google Benchmark reports **CPU ns per input frame**, plus frames/s and bytes/s. The mixed case counts damaged frames in the denominator and checks both error types and their expected positions.
+
+For a `perf stat` comparison, use the same CPU and fixed iteration budget for both members of a pair. For example, run each member of the all-reports pair separately (replace CPU 0 if needed).
+
+```sh
+for case in BM_ScalarCleanStream BM_Scalar/Shuffled; do
+    taskset -c 0 perf stat -e cycles,instructions,branches,branch-misses -- \
+        ./build/release/bench/fix_bench --benchmark_filter="^${case}$" --benchmark_min_time=20000000x
+done
+```
+
+The final batch always completes. Use the printed `Iterations` as the number of input frames when normalizing counters. External `perf stat` includes startup, loading and counting frames once in this fixed-iteration run. Google Benchmark times only the decode batches.
+
 ## Run the tests
 
 From the repository root, run the debug preset.
